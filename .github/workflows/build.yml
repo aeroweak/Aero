@@ -12,18 +12,22 @@ jobs:
         shell: bash
         run: |
           sed -i '/root.canonicalize()/d' src/*/crates/larp-hle/build.rs
-          grep -c canonicalize src/*/crates/larp-hle/build.rs || true
+          f=$(echo src/*/launcher/apps/larp-launcher/src/gui/smoke.rs)
+          sed -n '270,300p' "$f"
+          sed -i '293s/bytes\.len()/0/' "$f"
       - shell: bash
         run: |
+          shopt -s nullglob
+          mkdir -p out
           cd src/*/
           cargo build --release -p larp -p larp-shader-baker
+          cp target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/"
           cd launcher
           cargo build --release -p larp-launcher
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          shopt -s nullglob
-          cp ../target/release/*.{exe,dll} target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/"
+          cp target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/"
           ls -l "$GITHUB_WORKSPACE/out"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: aero
           path: out
