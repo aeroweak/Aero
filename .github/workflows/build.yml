@@ -8,6 +8,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: 7z x *.zip -osrc
+      - name: FIX
+        shell: bash
+        run: |
+          sed -i '/root.canonicalize()/d' src/*/crates/larp-hle/build.rs
+          grep -c canonicalize src/*/crates/larp-hle/build.rs || true
       - shell: bash
         run: |
           cd src/*/
