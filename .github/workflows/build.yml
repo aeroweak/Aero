@@ -4,7 +4,9 @@ jobs:
   exe:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - run: gh repo clone ${{ github.repository }} . -- --depth 1
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: 7z x *.zip -osrc
       - shell: bash
         run: |
@@ -13,7 +15,8 @@ jobs:
           cd launcher
           cargo build --release -p larp-launcher
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp ../target/release/*.{exe,dll} target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          shopt -s nullglob
+          cp ../target/release/*.{exe,dll} target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/"
           ls -l "$GITHUB_WORKSPACE/out"
       - uses: actions/upload-artifact@v4
         with:
