@@ -1,0 +1,21 @@
+name: build
+on: workflow_dispatch
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: 7z x *.zip -osrc
+      - shell: bash
+        run: |
+          cd src/*/
+          cargo build --release -p larp -p larp-shader-baker
+          cd launcher
+          cargo build --release -p larp-launcher
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp ../target/release/*.{exe,dll} target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          ls -l "$GITHUB_WORKSPACE/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aero
+          path: out
