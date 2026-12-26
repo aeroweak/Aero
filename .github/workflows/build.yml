@@ -26,35 +26,37 @@ jobs:
           sed -n '270,300p' "$f"
           sed -i '293s/bytes\.len()/0/' "$f"
 
+      - name: Fetch libdeflate
+        shell: bash
+        run: |
+          cd src/*/tools/larp-baker
+          rm -rf vendor/libdeflate
+          git init -q vendor/libdeflate
+          git -C vendor/libdeflate fetch --depth 1 https://github.com/NVIDIA/libdeflate 8ba9502fb30d2bf728592d121f0d402e40c8cb05
+          git -C vendor/libdeflate checkout -q FETCH_HEAD
+
       - name: Build LARP and Shader Baker
         shell: bash
         run: |
           shopt -s nullglob
-
           mkdir -p out
-
           cd src/*/
-
           cargo build --release -p larp -p larp-shader-baker
-
           cp target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
 
       - name: Build LARP Baker
         shell: bash
         run: |
           cd src/*/tools/larp-baker
-
           cargo build --release
-
           cp target/release/*.exe "$GITHUB_WORKSPACE/out/"
 
       - name: Build Launcher
         shell: bash
         run: |
+          shopt -s nullglob
           cd src/*/launcher
-
           cargo build --release -p larp-launcher
-
           cp target/release/*.{exe,dll} "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
 
       - name: Verify output
@@ -62,7 +64,6 @@ jobs:
         run: |
           echo "=== BUILD OUTPUT ==="
           ls -lh "$GITHUB_WORKSPACE/out"
-
           echo "=== EXECUTABLES ==="
           find "$GITHUB_WORKSPACE/out" -maxdepth 1 -name "*.exe" -printf "%f\n"
 
@@ -70,5 +71,5 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: aero
+          name: Aero-release.0.5.0
           path: out/
