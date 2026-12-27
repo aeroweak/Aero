@@ -71,5 +71,5 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Aero-release.0.5.0
+          name: Aero-v0.7.0-Beta
           path: out/
