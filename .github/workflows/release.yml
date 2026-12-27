@@ -27,6 +27,17 @@ jobs:
         shell: pwsh
 
     steps:
+      # Configure SHA-256 before repository initialization.
+      - name: Configure Git SHA-256
+        run: |
+          git --version
+          git config --global init.defaultObjectFormat sha256
+          $format = git config --global --get init.defaultObjectFormat
+          if ($format -ne "sha256") {
+            throw "Git SHA-256 configuration failed."
+          }
+          Write-Host "Git object format: $format"
+
       # Always retrieve the main branch.
       - name: Checkout main
         uses: actions/checkout@v4
