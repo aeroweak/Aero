@@ -47,26 +47,39 @@ The launcher saves preferences in `lmb.toml`, located beside the executable.
 
 Its values override the launcher's settings. Restart the game after editing this file.
 
-## Optional Artwork
+```ini
+; Draw distance (multiplier: 0.75 = 75%, 1.00 = 100%, 1.25 = 125%, 1.50 = 150%)
+LARP_LOD_SCALE_DEFAULT=1.00
 
-Place loose PNG or JPEG files in an `artwork` folder beside the launcher or game executable.
+; Crowd density (0..150 percent - default 100)
+LARP_CROWD_DENSITY=100
 
-Supported filenames: `portrait`, `wide`, `hero`, `logo`, `icon`
+; Traffic and parked vehicle density (0..150 percent - default 100)
+LARP_TRAFFIC_DENSITY=100
 
-The launcher uses built-in artwork whenever a custom image is unavailable.
+; Graphics pipeline wait budget in ms (0 = off - default 8)
+LARP_PIPELINE_WAIT_MS=8
 
-## Problem Reports
+; Faster pipeline compilation (low, medium, high, max, or 1..32)
+LARP_PIPELINE_WORKERS=high
 
-Select **Tools > Bug report** to save a diagnostic ZIP inside the `reports` folder. Review the ZIP before sharing it.
+; Boost pipeline compile worker priority during gameplay (0 = off, 1 = on)
+LARP_PIPELINE_IN_PLAY_BOOST=1
 
-## Source
+; Keep compiled graphics pipelines in RAM for faster reuse (0 = off, 1 = on)
+LARP_KEEP_DRAWN_PIPELINES=1
 
-The root workspace contains the runtime and shader baker.
+; --- Low RAM (saves about 0.5-1 GB; may add some pop-in or load hitches) ---
+; Prepare only the essential shaders before play
+LARP_PREWARM_TIER=essential
+; Do not keep blocking pipelines in RAM
+LARP_KEEP_LASTING_PIPELINES=0
+; Release shader bytecode from RAM
+LARP_SHED_DXIL=1
+; Queued texture upload limit in MB (64..1024; higher = less road blur, more RAM)
+LARP_TEX_UPLOAD_BOUND_MB=512
+; Return freed memory to Windows sooner (ms)
+MIMALLOC_PURGE_DELAY=10
 
-- The desktop launcher is in [launcher](launcher/).
-- The converter, texture baker, HAL and setup tools are in [tools](tools/).
-
-Run the following command before building the texture baker:
-
-```bash
-git submodule update --init --recursive
+; Free other programs' RAM once when the game starts (0 = off, 1 = on; needs a rebuilt larp.exe)
+LARP_RAM_OPTIMIZE_AT_START=1
