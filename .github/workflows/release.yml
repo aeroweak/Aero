@@ -68,7 +68,7 @@ jobs:
           }
 
           Write-Host "Detected BUILD_ROOT: $root"
-          "BUILD_ROOT=$root" \vert{} Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
 
       # Record the exact source commit.
       - name: Record source commit
@@ -77,8 +77,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Unable to determine source commit."
           }
-          "SOURCE_COMMIT=$commit" |
-            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Add-Content -Path $env:GITHUB_ENV -Value "SOURCE_COMMIT=$commit" -Encoding utf8
           Write-Host "Source commit: $commit"
 
       # Rust toolchain and dependencies.
@@ -87,44 +86,4 @@ jobs:
           Set-Location $env:BUILD_ROOT
           rustup show
           if (!(Test-Path tools/larp-baker/vendor/libdeflate/lib)) {
-            git clone --depth 1 https://github.com/NVIDIA/libdeflate tools/larp-baker/vendor/libdeflate
-            if ($LASTEXITCODE -ne 0) {
-              throw "Failed to clone libdeflate."
-            }
-          }
-
-      # Main runtime: x86-64-v3.
-      - name: Runtime (x86-64-v3)
-        env:
-          RUSTFLAGS: -C target-cpu=x86-64-v3
-        run: |
-          Set-Location $env:BUILD_ROOT
-          cargo build --profile dist --locked --target $env:T -p larp
-          if ($LASTEXITCODE -ne 0) {
-            throw "Runtime x86-64-v3 build failed."
-          }
-
-      # Optimized runtime: AMD Zen 5.
-      - name: Runtime (znver5)
-        env:
-          RUSTFLAGS: -C target-cpu=znver5
-        run: |
-          Set-Location $env:BUILD_ROOT
-          cargo build --profile release-znver5 --locked --target $env:T -p larp
-          if ($LASTEXITCODE -ne 0) {
-            throw "Runtime znver5 build failed."
-          }
-
-      # Shader baker.
-      - name: Shader baker
-        run: |
-          Set-Location $env:BUILD_ROOT
-          cargo build --release --locked --target $env:T -p larp-shader-baker
-          if ($LASTEXITCODE -ne 0) {
-            throw "Shader baker build failed."
-          }
-
-      # Launcher.
-      - name: Launcher
-        run: |
-          Set-Location (Join-Path $env:BUILD_ROOT "launcher")
+            git clone --depth 1 
