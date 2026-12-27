@@ -1,8 +1,10 @@
-# Aero v0.7.0
+# Aero v0.7.0-Beta
 
 General-purpose Windows x64 compatibility and translation runtime for Xbox Series (GDK) titles.
 
-[Credits and build lineage](CREDITS.md)
+Based on a fork of **Larp More Better**.
+
+[Credits and build lineage](CREDITS.md) | [Release notes](RELEASE_NOTES.md) | [Contributing](CONTRIBUTING.md)
 
 > **No proprietary title files or copyrighted game assets are included.** You must supply your own legally owned Xbox Series (GDK) title directory.
 
@@ -59,12 +61,15 @@ The launcher uses built-in artwork whenever a custom image is unavailable.
 
 Select **Tools > Bug report** to save a diagnostic ZIP inside the `reports` folder. Review the ZIP before sharing it.
 
-## Source
+## Source Structure
 
-The root workspace contains the runtime and shader baker.
+The root Cargo workspace contains the runtime, core crates, and shader baker:
 
-- The desktop launcher is in [launcher](launcher/).
-- The converter, texture baker, HAL and setup tools are in [tools](tools/).
+- `apps/larp/` — Main runtime application
+- `apps/larp-shader-baker/` — Offline shader baking tool
+- `crates/` — Core libraries (`larp-core`, `larp-deflate`, `larp-formats`, `larp-game`, `larp-gpu`)
+- `launcher/` — Desktop launcher
+- `tools/` — Converter, texture baker, HAL, and setup tools
 
 Run the following command before building the texture baker:
 
