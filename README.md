@@ -1,8 +1,6 @@
-# Aero v0.7.0-Beta
+# Aero v0.7.0
 
 General-purpose Windows x64 compatibility and translation runtime for Xbox Series (GDK) titles.
-
-Based fork of **Larp More Better**.
 
 [Credits and build lineage](CREDITS.md)
 
