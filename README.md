@@ -1,50 +1,43 @@
-Aero v0.7.0
+# Aero v0.7.0
 
 General-purpose Windows x64 compatibility and translation runtime for Xbox Series (GDK) titles.
 
-"Credits and build lineage" (CREDITS.md)
+[Credits and build lineage](CREDITS.md)
 
-«No proprietary title files or copyrighted game assets are included. You must supply your own legally owned Xbox Series (GDK) title directory.»
+> **No proprietary title files or copyrighted game assets are included.** You must supply your own legally owned Xbox Series (GDK) title directory.
 
-Installation
+## Installation
 
-Extract the package to a new folder on an NTFS drive and open "larp-launcher.exe".
+Extract the package to a new folder on an NTFS drive and open `larp-launcher.exe`. Native Setup opens when the game files are not ready yet.
 
-Native Setup opens automatically when the game files are not ready.
+1. Select **Choose Source Folder** and pick the title files you legally own.
+2. Check the install folder and free space, then select **Prepare to Play**.
+3. Setup creates `larp.exe` in the install folder.
+4. Let setup finish the texture packs, then press **Play**.
 
-1. Select Choose Source Folder and choose the title files you legally own.
-2. Check the installation folder and available disk space.
-3. Select Prepare to Play.
-4. Setup creates "larp.exe" in the installation folder.
-5. Wait for texture pack processing to finish, then select Play.
+Settings unlock once the game files are ready.
 
-Launcher settings become available once the game files are ready.
+## Texture Packs
 
-Texture Packs
+All required `.txp` texture packs must be ready before playing. The launcher displays how many packs are ready.
 
-All required ".txp" texture packs must be ready before playing.
-
-The launcher displays the number of completed packs.
-
-- Setup generates texture packs from your source folder.
-- You can pause the baking process and continue later.
-- Completed packs are not baked again.
+- Setup bakes texture packs once from your source folder.
+- You can pause the bake and continue later.
+- Finished packs are not baked again.
 - Existing packs can be reused if they are complete and match your source folder.
 
-To reuse existing packs, place them inside the installation's "packs" folder, preserving their subfolder structure.
+To reuse existing packs, place them in the installation's `packs` folder, preserving their subfolders. Setup bakes only missing or incomplete packs.
 
-Setup processes only missing or incomplete packs.
+## Settings
 
-Settings
+The launcher saves preferences in `lmb.toml`, located beside the executable.
 
-The launcher stores user preferences in "lmb.toml", located beside the executable.
+- **Undo** reverses the most recent settings change.
+- **Tools** provides options to restore settings from a snapshot.
 
-- Undo reverses the most recent settings change.
-- Tools provides access to settings snapshots and restoration options.
+## Advanced Settings
 
-Advanced Settings
-
-"AdvancedSettings.ini", placed beside "larp-launcher.exe", provides additional configuration options:
+`AdvancedSettings.ini`, placed beside `larp-launcher.exe`, configures:
 
 - Draw distance
 - Crowd density
@@ -52,57 +45,28 @@ Advanced Settings
 - Pipeline options
 - Loading options
 
-Values in "AdvancedSettings.ini" override the corresponding launcher settings.
+Its values override the launcher's settings. Restart the game after editing this file.
 
-Restart the game after editing this file for changes to take effect.
+## Optional Artwork
 
-Optional Artwork
+Place loose PNG or JPEG files in an `artwork` folder beside the launcher or game executable.
 
-You can provide custom artwork by placing loose PNG or JPEG files in an "artwork" folder beside either the launcher or game executable.
+Supported filenames: `portrait`, `wide`, `hero`, `logo`, `icon`
 
-Supported filenames:
+The launcher uses built-in artwork whenever a custom image is unavailable.
 
-- "portrait"
-- "wide"
-- "hero"
-- "logo"
-- "icon"
+## Problem Reports
 
-The launcher automatically uses its built-in artwork whenever a custom image is unavailable.
+Select **Tools > Bug report** to save a diagnostic ZIP inside the `reports` folder. Review the ZIP before sharing it.
 
-Problem Reports
-
-To generate a diagnostic report:
-
-1. Open Tools in the launcher.
-2. Select Bug report.
-3. A ZIP report is saved inside the "reports" folder.
-
-Review the report before sharing it. Make sure it does not contain private or sensitive information.
-
-Source
+## Source
 
 The root workspace contains the runtime and shader baker.
 
-- "launcher/" — Desktop launcher.
-- "tools/" — Converter, texture baker, HAL and setup tools.
+- The desktop launcher is in [launcher](launcher/).
+- The converter, texture baker, HAL and setup tools are in [tools](tools/).
 
-Before building the texture baker, initialize the required Git submodules:
+Run the following command before building the texture baker:
 
+```bash
 git submodule update --init --recursive
-
-Credits
-
-Aero is based on and is a fork of Larp More Better.
-
-Larp More Better is licensed under GPL-3.0-or-later.
-
-See the following files for licensing information, build lineage and third-party acknowledgements:
-
-- "LICENSE"
-- "CREDITS.md"
-- "packaging/frontier-launcher/THIRD-PARTY.txt"
-
-Notices
-
-See "THIRD-PARTY.txt" for third-party software notices and "LICENSE" for licensing terms.
