@@ -46,7 +46,7 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # Extract source zip if Cargo.toml is not already present.
+      # Extract source zip, find project root, and fix Windows \\?\ path prefix for clang-cl.
       - name: Extract source zip and find project root
         run: |
           $ErrorActionPreference = 'Stop'
@@ -82,6 +82,19 @@ jobs:
               throw "Ne zip icinde ne de repoda Cargo.toml bulunamadi."
             }
             $root = $found.DirectoryName
+          }
+
+          # Fix clang-cl include failure caused by Windows \\?\ verbatim prefix in larp-hle/build.rs
+          $hleBuild = Join-Path $root "crates\larp-hle\build.rs"
+          if (Test-Path $hleBuild) {
+            $text = Get-Content -Path $hleBuild -Raw
+            $old = "let root = root.canonicalize().unwrap_or(root);"
+            $new = "let root = root.canonicalize().unwrap_or(root);`n    let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r`"\\?\`").to_owned());"
+            if ($text.Contains($old)) {
+              $text = $text.Replace($old, $new)
+              Set-Content -Path $hleBuild -Value $text -NoNewline -Encoding utf8
+              Write-Host "Patched \\?\ prefix in crates\larp-hle\build.rs"
+            }
           }
 
           Write-Host "Detected BUILD_ROOT: $root"
