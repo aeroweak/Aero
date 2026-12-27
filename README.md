@@ -1,4 +1,4 @@
-# Aero v0.5.0 — Hotfix
+# Aero v0.5.0
 
 General-purpose Windows x64 compatibility and translation runtime for Xbox Series (GDK) titles.
 
