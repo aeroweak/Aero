@@ -22,12 +22,28 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 180
+
     defaults:
       run:
         shell: pwsh
 
     steps:
-      # Always build from the latest main branch.
+      # Configure SHA-256 before repository initialization.
+      - name: Configure Git SHA-256
+        run: |
+          git --version
+
+          git config --global init.defaultObjectFormat sha256
+
+          $format = git config --global --get init.defaultObjectFormat
+
+          if ($format -ne "sha256") {
+            throw "Git SHA-256 configuration failed."
+          }
+
+          Write-Host "Git object format: $format"
+
+      # Always retrieve the main branch.
       - name: Checkout main
         uses: actions/checkout@v4
         with:
@@ -35,104 +51,151 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
+      # Record the exact source commit.
       - name: Record source commit
         run: |
           $commit = git rev-parse HEAD
-          if ($LASTEXITCODE) { exit 1 }
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Unable to determine source commit."
+          }
 
           "SOURCE_COMMIT=$commit" |
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-          Write-Host "Building source commit: $commit"
+          Write-Host "Source commit: $commit"
 
+      # Rust toolchain and dependencies.
       - name: Toolchain
         run: |
           rustup show
 
           if (!(Test-Path tools/larp-baker/vendor/libdeflate/lib)) {
             git clone --depth 1 https://github.com/NVIDIA/libdeflate tools/larp-baker/vendor/libdeflate
-            if ($LASTEXITCODE) { exit 1 }
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to clone libdeflate."
+            }
           }
 
+      # Main runtime: x86-64-v3.
       - name: Runtime (x86-64-v3)
         env:
           RUSTFLAGS: -C target-cpu=x86-64-v3
         run: |
           cargo build --profile dist --locked --target $env:T -p larp
-          if ($LASTEXITCODE) { exit 1 }
 
+          if ($LASTEXITCODE -ne 0) {
+            throw "Runtime x86-64-v3 build failed."
+          }
+
+      # Optimized runtime: AMD Zen 5.
       - name: Runtime (znver5)
         env:
           RUSTFLAGS: -C target-cpu=znver5
         run: |
           cargo build --profile release-znver5 --locked --target $env:T -p larp
-          if ($LASTEXITCODE) { exit 1 }
 
+          if ($LASTEXITCODE -ne 0) {
+            throw "Runtime znver5 build failed."
+          }
+
+      # Shader baker.
       - name: Shader baker
         run: |
           cargo build --release --locked --target $env:T -p larp-shader-baker
-          if ($LASTEXITCODE) { exit 1 }
 
+          if ($LASTEXITCODE -ne 0) {
+            throw "Shader baker build failed."
+          }
+
+      # Launcher.
       - name: Launcher
         working-directory: launcher
         run: |
           cargo build --release --locked --target $env:T -p larp-launcher
-          if ($LASTEXITCODE) { exit 1 }
 
+          if ($LASTEXITCODE -ne 0) {
+            throw "Launcher build failed."
+          }
+
+      # Additional tools.
       - name: Tools
         run: |
           foreach ($t in "larp-convert", "larp-baker", "scarlett-gut") {
             cargo build --release --target $env:T --manifest-path tools/$t/Cargo.toml
-            if ($LASTEXITCODE) { exit 1 }
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Tool build failed: $t"
+            }
           }
 
           cargo build --release --features full-sga157 --target $env:T --manifest-path tools/larp-hal/Cargo.toml
-          if ($LASTEXITCODE) { exit 1 }
 
+          if ($LASTEXITCODE -ne 0) {
+            throw "LARP HAL build failed."
+          }
+
+      # Package Aero.
       - name: Package
         run: |
           $ErrorActionPreference = 'Stop'
 
           New-Item -ItemType Directory -Force dist/tools, dist/D3D12, out | Out-Null
 
+          # Launcher
           Copy-Item launcher/target/$env:T/release/larp-launcher.exe dist/
+
+          # Runtime
           Copy-Item target/$env:T/dist/larp_runtime.dll dist/tools/
+
           Copy-Item target/$env:T/release-znver5/larp_runtime.dll dist/tools/larp_runtime_znver5.dll
+
+          # Shader baker
           Copy-Item target/$env:T/release/larp-shader-baker.exe dist/tools/
 
+          # Tools
           foreach ($t in "larp-convert", "larp-baker", "scarlett-gut") {
             Copy-Item tools/$t/target/$env:T/release/$t.exe dist/tools/
           }
 
           Copy-Item tools/larp-hal/target/$env:T/release/larp_hal.dll dist/tools/
+
           Copy-Item tools/scarlett-gut/manifests/sga_157_detours.json dist/tools/
+
+          # License and credits
           Copy-Item LICENSE, CREDITS.md, packaging/frontier-launcher/THIRD-PARTY.txt dist/
 
-          # Microsoft redistributables from NuGet
+          # Microsoft redistributables.
           function Get-Nuget($id, $ver) {
             Invoke-WebRequest "https://www.nuget.org/api/v2/package/$id/$ver" -OutFile "$id.zip"
+
             Expand-Archive "$id.zip" $id -Force
           }
 
           Get-Nuget Microsoft.Direct3D.D3D12 1.620.2
+
           Get-Nuget Microsoft.Direct3D.DirectStorage 1.3.0
 
           Copy-Item Microsoft.Direct3D.D3D12/build/native/bin/x64/D3D12Core.dll dist/D3D12/
+
           Copy-Item Microsoft.Direct3D.DirectStorage/native/bin/x64/dstorage*.dll dist/
 
-          # Optional extra DLLs
+          # Optional redistributables.
           if (Test-Path packaging/redist) {
             Copy-Item packaging/redist/* dist/ -Recurse -Force
           }
 
-          # Generate SHA256 manifest
+          # Generate release manifest.
           $files = [ordered]@{}
+
           $root = (Resolve-Path dist).Path
 
           Get-ChildItem dist -Recurse -File |
             Sort-Object FullName |
             ForEach-Object {
               $rel = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+
               $files[$rel] = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             }
 
@@ -143,14 +206,19 @@ jobs:
           } | ConvertTo-Json -Depth 4 |
             Set-Content dist/release-manifest.json -Encoding utf8NoBOM
 
-          # Create release archive
+          # Create ZIP.
           $zip = "Aero-$($env:TAG)-Win64.zip"
 
           Compress-Archive dist/* "out/$zip"
 
+          # Generate archive checksum.
           $hash = (Get-FileHash "out/$zip" -Algorithm SHA256).Hash.ToLower()
+
           "$hash  $zip" | Set-Content out/SHA256SUMS.txt -Encoding ascii
 
+          Write-Host "Package completed: $zip"
+
+      # Publish GitHub Release.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
