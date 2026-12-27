@@ -1,0 +1,25 @@
+name: unzip
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract and commit
+        run: |
+          unzip -q *.zip -d "$RUNNER_TEMP/src"
+          rm -rf "$RUNNER_TEMP"/src/*/.github
+          git rm -q *.zip
+          cp -a "$RUNNER_TEMP"/src/*/. .
+          git add -A -f
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Extract source"
+          git push
