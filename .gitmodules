@@ -1,3 +1,0 @@
-[submodule "tools/larp-baker/vendor/libdeflate"]
-	path = tools/larp-baker/vendor/libdeflate
-	url = https://github.com/NVIDIA/libdeflate
