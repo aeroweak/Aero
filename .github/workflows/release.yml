@@ -46,7 +46,7 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # Extract source zip, find project root, and fix Windows \\?\ path prefix for clang-cl.
+      # Extract source zip, find project root, and apply build fixes.
       - name: Extract source zip and find project root
         run: |
           $ErrorActionPreference = 'Stop'
@@ -94,6 +94,19 @@ jobs:
               $text = $text.Replace($old, $new)
               Set-Content -Path $hleBuild -Value $text -NoNewline -Encoding utf8
               Write-Host "Patched \\?\ prefix in crates\larp-hle\build.rs"
+            }
+          }
+
+          # Fix dangling bytes.len() in larp-launcher smoke.rs
+          $smokeRs = Join-Path $root "launcher\apps\larp-launcher\src\gui\smoke.rs"
+          if (Test-Path $smokeRs) {
+            $text = Get-Content -Path $smokeRs -Raw
+            $old = "bytes.len(),"
+            $new = "0usize,"
+            if ($text.Contains($old)) {
+              $text = $text.Replace($old, $new)
+              Set-Content -Path $smokeRs -Value $text -NoNewline -Encoding utf8
+              Write-Host "Patched dangling bytes.len() in launcher smoke.rs"
             }
           }
 
