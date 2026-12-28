@@ -76,15 +76,39 @@ jobs:
             $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
               Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
               Select-Object -First 1
-            if (-not $zip) { throw "Kaynak zip bulunamadi." }
+            if (-not $zip) {
+              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
+              throw "Kaynak zip bulunamadi."
+            }
+            Write-Host "Extracting zip: $($zip.FullName)"
             if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
             Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch "\\(crates|apps|launcher|tools)\\" } |
+
+            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } |
               Select-Object -First 1
-            if (-not $found) { throw "Cargo.toml bulunamadi." }
+
+            if (-not $found) {
+              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+              if ($nested) {
+                Write-Host "Extracting nested zip: $($nested.FullName)"
+                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
+                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+                  Sort-Object { $_.FullName.Length } |
+                  Select-Object -First 1
+              }
+            }
+
+            if (-not $found) {
+              Write-Host "=== _src contents ==="
+              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+              throw "Cargo.toml bulunamadi."
+            }
             $root = $found.DirectoryName
           }
+
+          Write-Host "Detected BUILD_ROOT: $root"
 
           $hleBuild = Join-Path $root "crates\larp-hle\build.rs"
           if (Test-Path $hleBuild) {
@@ -94,6 +118,7 @@ jobs:
             if ($text.Contains($old)) {
               $text = $text.Replace($old, $new)
               Set-Content -Path $hleBuild -Value $text -NoNewline -Encoding utf8
+              Write-Host "Patched \\?\ prefix in crates\larp-hle\build.rs"
             }
           }
 
@@ -156,15 +181,39 @@ jobs:
             $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
               Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
               Select-Object -First 1
-            if (-not $zip) { throw "Kaynak zip bulunamadi." }
+            if (-not $zip) {
+              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
+              throw "Kaynak zip bulunamadi."
+            }
+            Write-Host "Extracting zip: $($zip.FullName)"
             if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
             Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch "\\(crates|apps|launcher|tools)\\" } |
+
+            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } |
               Select-Object -First 1
-            if (-not $found) { throw "Cargo.toml bulunamadi." }
+
+            if (-not $found) {
+              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+              if ($nested) {
+                Write-Host "Extracting nested zip: $($nested.FullName)"
+                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
+                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+                  Sort-Object { $_.FullName.Length } |
+                  Select-Object -First 1
+              }
+            }
+
+            if (-not $found) {
+              Write-Host "=== _src contents ==="
+              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+              throw "Cargo.toml bulunamadi."
+            }
             $root = $found.DirectoryName
           }
+
+          Write-Host "Detected BUILD_ROOT: $root"
 
           $hleBuild = Join-Path $root "crates\larp-hle\build.rs"
           if (Test-Path $hleBuild) {
@@ -174,6 +223,7 @@ jobs:
             if ($text.Contains($old)) {
               $text = $text.Replace($old, $new)
               Set-Content -Path $hleBuild -Value $text -NoNewline -Encoding utf8
+              Write-Host "Patched \\?\ prefix in crates\larp-hle\build.rs"
             }
           }
 
@@ -235,16 +285,39 @@ jobs:
             $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
               Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
               Select-Object -First 1
-            if (-not $zip) { throw "Kaynak zip bulunamadi." }
+            if (-not $zip) {
+              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
+              throw "Kaynak zip bulunamadi."
+            }
+            Write-Host "Extracting zip: $($zip.FullName)"
             if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
             Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch "\\(crates|apps|launcher|tools)\\" } |
+
+            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } |
               Select-Object -First 1
-            if (-not $found) { throw "Cargo.toml bulunamadi." }
+
+            if (-not $found) {
+              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+              if ($nested) {
+                Write-Host "Extracting nested zip: $($nested.FullName)"
+                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
+                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+                  Sort-Object { $_.FullName.Length } |
+                  Select-Object -First 1
+              }
+            }
+
+            if (-not $found) {
+              Write-Host "=== _src contents ==="
+              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+              throw "Cargo.toml bulunamadi."
+            }
             $root = $found.DirectoryName
           }
 
+          Write-Host "Detected BUILD_ROOT: $root"
           Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
 
       - name: Build Shader baker
@@ -301,15 +374,39 @@ jobs:
             $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
               Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
               Select-Object -First 1
-            if (-not $zip) { throw "Kaynak zip bulunamadi." }
+            if (-not $zip) {
+              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
+              throw "Kaynak zip bulunamadi."
+            }
+            Write-Host "Extracting zip: $($zip.FullName)"
             if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
             Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch "\\(crates|apps|launcher|tools)\\" } |
+
+            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } |
               Select-Object -First 1
-            if (-not $found) { throw "Cargo.toml bulunamadi." }
+
+            if (-not $found) {
+              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+              if ($nested) {
+                Write-Host "Extracting nested zip: $($nested.FullName)"
+                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
+                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+                  Sort-Object { $_.FullName.Length } |
+                  Select-Object -First 1
+              }
+            }
+
+            if (-not $found) {
+              Write-Host "=== _src contents ==="
+              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+              throw "Cargo.toml bulunamadi."
+            }
             $root = $found.DirectoryName
           }
+
+          Write-Host "Detected BUILD_ROOT: $root"
 
           $smokeRs = Join-Path $root "launcher\apps\larp-launcher\src\gui\smoke.rs"
           if (Test-Path $smokeRs) {
@@ -319,6 +416,7 @@ jobs:
             if ($text.Contains($old)) {
               $text = $text.Replace($old, $new)
               Set-Content -Path $smokeRs -Value $text -NoNewline -Encoding utf8
+              Write-Host "Patched dangling bytes.len() in launcher smoke.rs"
             }
           }
 
@@ -378,15 +476,39 @@ jobs:
             $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
               Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
               Select-Object -First 1
-            if (-not $zip) { throw "Kaynak zip bulunamadi." }
+            if (-not $zip) {
+              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
+              throw "Kaynak zip bulunamadi."
+            }
+            Write-Host "Extracting zip: $($zip.FullName)"
             if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
             Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch "\\(crates|apps|launcher|tools)\\" } |
+
+            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } |
               Select-Object -First 1
-            if (-not $found) { throw "Cargo.toml bulunamadi." }
+
+            if (-not $found) {
+              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+              if ($nested) {
+                Write-Host "Extracting nested zip: $($nested.FullName)"
+                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
+                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+                  Sort-Object { $_.FullName.Length } |
+                  Select-Object -First 1
+              }
+            }
+
+            if (-not $found) {
+              Write-Host "=== _src contents ==="
+              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+              throw "Cargo.toml bulunamadi."
+            }
             $root = $found.DirectoryName
           }
+
+          Write-Host "Detected BUILD_ROOT: $root"
 
           # Allow CI-rebuilt larp_hal.dll in larp-convert --readonly-text check
           $convertRs = Join-Path $root "tools\larp-convert\src\main.rs"
@@ -466,16 +588,39 @@ jobs:
             $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
               Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
               Select-Object -First 1
-            if (-not $zip) { throw "Kaynak zip bulunamadi." }
+            if (-not $zip) {
+              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
+              throw "Kaynak zip bulunamadi."
+            }
+            Write-Host "Extracting zip: $($zip.FullName)"
             if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
             Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch "\\(crates|apps|launcher|tools)\\" } |
+
+            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } |
               Select-Object -First 1
-            if (-not $found) { throw "Cargo.toml bulunamadi." }
+
+            if (-not $found) {
+              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+              if ($nested) {
+                Write-Host "Extracting nested zip: $($nested.FullName)"
+                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
+                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
+                  Sort-Object { $_.FullName.Length } |
+                  Select-Object -First 1
+              }
+            }
+
+            if (-not $found) {
+              Write-Host "=== _src contents ==="
+              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
+              throw "Cargo.toml bulunamadi."
+            }
             $root = $found.DirectoryName
           }
 
+          Write-Host "Detected BUILD_ROOT: $root"
           Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
 
       - name: Download built artifacts
