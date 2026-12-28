@@ -7,7 +7,7 @@ on:
     inputs:
       tag:
         description: "Release tag"
-        default: "v0.1.0"
+        default: "v0.1.0-Beta"
         required: true
 
 permissions:
@@ -46,7 +46,7 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # Extract source zip, find project root, and apply build fixes.
+      # Extract source zip, find project root, and apply build fixes if needed.
       - name: Extract source zip and find project root
         run: |
           $ErrorActionPreference = 'Stop'
@@ -58,7 +58,7 @@ jobs:
             $root = (Get-Location).Path
           } else {
             $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.Name -ne "Aero-v0.1.0.zip" } |
+              Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
               Select-Object -First 1
 
             if ($zip) {
@@ -84,13 +84,13 @@ jobs:
             $root = $found.DirectoryName
           }
 
-          # Fix clang-cl include failure caused by Windows \\?\ verbatim prefix in larp-hle/build.rs
+          # Fix clang-cl include failure caused by Windows \\?\ verbatim prefix in larp-hle/build.rs (only if not already patched)
           $hleBuild = Join-Path $root "crates\larp-hle\build.rs"
           if (Test-Path $hleBuild) {
             $text = Get-Content -Path $hleBuild -Raw
             $old = "let root = root.canonicalize().unwrap_or(root);"
             $new = "let root = root.canonicalize().unwrap_or(root);`n    let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r`"\\?\`").to_owned());"
-            if ($text.Contains($old)) {
+            if ($text.Contains($old) -and -not $text.Contains("trim_start_matches") -and -not $text.Contains("strip_prefix")) {
               $text = $text.Replace($old, $new)
               Set-Content -Path $hleBuild -Value $text -NoNewline -Encoding utf8
               Write-Host "Patched \\?\ prefix in crates\larp-hle\build.rs"
