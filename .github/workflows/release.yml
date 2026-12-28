@@ -197,12 +197,63 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Set-Location $env:BUILD_ROOT
 
-          New-Item -ItemType Directory -Force dist/tools, dist/D3D12, out | Out-Null
+          $ghHeaders = @{ "User-Agent" = "Aero-Release" }
 
-          # Launcher
+          New-Item -ItemType Directory -Force dist/tools, dist/D3D12, dist/bin/fsr, dist/bin/streamline, dist/bin/xess, out | Out-Null
+
+          # Helper: download latest GitHub release zip and extract it.
+          function Get-GitHubReleaseZip($repo, $outDir, $assetPattern) {
+            $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -Headers $ghHeaders
+            $asset = $null
+            if ($assetPattern) {
+              $asset = $rel.assets | Where-Object { $_.name -match $assetPattern } | Select-Object -First 1
+            }
+            if (-not $asset) {
+              $asset = $rel.assets | Where-Object { $_.name -match "\.zip$" } | Select-Object -First 1
+            }
+            $zipUrl = if ($asset) { $asset.browser_download_url } else { $rel.zipball_url }
+            $zipPath = "$outDir.zip"
+            Write-Host "Downloading $repo from $zipUrl"
+            Invoke-WebRequest $zipUrl -OutFile $zipPath -Headers $ghHeaders
+            if (Test-Path $outDir) {
+              Remove-Item $outDir -Recurse -Force
+            }
+            Expand-Archive -Path $zipPath -DestinationPath $outDir -Force
+          }
+
+          # Helper: copy named release files while skipping dev/debug folders.
+          function Copy-SdkFiles($searchDir, $destDir, $fileNames) {
+            $copied = 0
+            foreach ($name in $fileNames) {
+              $match = Get-ChildItem -Path $searchDir -Recurse -File -Filter $name -ErrorAction SilentlyContinue |
+                Where-Object {
+                  $_.FullName -notmatch "\\(development|_dev|debug|x86|win32)\\" -and
+                  $_.FullName -match "(production|x64|bin)"
+                } |
+                Select-Object -First 1
+
+              if (-not $match) {
+                $match = Get-ChildItem -Path $searchDir -Recurse -File -Filter $name -ErrorAction SilentlyContinue |
+                  Where-Object { $_.FullName -notmatch "\\(development|_dev|debug|x86|win32)\\" } |
+                  Select-Object -First 1
+              }
+
+              if ($match) {
+                Copy-Item -Path $match.FullName -Destination (Join-Path $destDir $name) -Force
+                $copied++
+              } else {
+                Write-Warning "Bulunamadi: $name ($searchDir)"
+              }
+            }
+            Write-Host "Kopyalanan dosya sayisi ($destDir): $copied / $($fileNames.Count)"
+          }
+
+          # Launcher and settings
           Copy-Item launcher/target/$env:T/release/larp-launcher.exe dist/
+          Copy-Item AdvancedSettings.ini dist/
 
-          # Runtime
+          # Runtime (exe + dlls)
+          Copy-Item target/$env:T/dist/larp.exe dist/tools/
           Copy-Item target/$env:T/dist/larp_runtime.dll dist/tools/
           Copy-Item target/$env:T/release-znver5/larp_runtime.dll dist/tools/larp_runtime_znver5.dll
 
@@ -214,10 +265,62 @@ jobs:
             Copy-Item tools/$t/target/$env:T/release/$t.exe dist/tools/
           }
           Copy-Item tools/larp-hal/target/$env:T/release/larp_hal.dll dist/tools/
-          Copy-Item tools/scarlett-gut/manifests/sga_157_detours.json dist/tools/
 
-          # License and credits
+          # Detour manifests
+          Copy-Item tools/scarlett-gut/manifests/*.json dist/tools/
+          Copy-Item crates/larp-recomp/manifests/*.json dist/tools/
+
+          # License, credits, docs
           Copy-Item LICENSE, CREDITS.md, packaging/frontier-launcher/THIRD-PARTY.txt dist/
+          Copy-Item launcher/distribution/README.txt dist/README.txt
+          Copy-Item RELEASE_NOTES.md dist/RELEASE_NOTES.txt
+
+          # VC++ runtime DLLs
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            $sysDll = Join-Path $env:SystemRoot "System32\$dll"
+            if (Test-Path $sysDll) {
+              Copy-Item $sysDll dist/
+            }
+          }
+
+          # SDL3.dll from official GitHub release
+          Get-GitHubReleaseZip "libsdl-org/SDL" "sdl3" "^SDL3-.*-win32-x64\.zip$"
+          Copy-SdkFiles "sdl3" "dist" @("SDL3.dll")
+
+          # bin/fsr (AMD FidelityFX SDK)
+          Get-GitHubReleaseZip "GPUOpen-LibrariesAndSDKs/FidelityFX-SDK" "fsr_sdk" "FidelityFX.*SDK.*\.zip$"
+          Copy-SdkFiles "fsr_sdk" "dist/bin/fsr" @(
+            "amd_fidelityfx_framegeneration_dx12.dll",
+            "amd_fidelityfx_loader_dx12.dll",
+            "amd_fidelityfx_upscaler_dx12.dll"
+          )
+
+          # bin/streamline (NVIDIA Streamline SDK)
+          Get-GitHubReleaseZip "NVIDIAGameWorks/Streamline" "streamline_sdk" "streamline.*\.zip$"
+          Copy-SdkFiles "streamline_sdk" "dist/bin/streamline" @(
+            "license.txt",
+            "nis.license.txt",
+            "nvngx_dlss.dll",
+            "nvngx_dlss.license.txt",
+            "nvngx_dlssd.dll",
+            "nvngx_dlssg.dll",
+            "reflex.license.txt",
+            "sl.common.dll",
+            "sl.dlss.dll",
+            "sl.dlss_d.dll",
+            "sl.dlss_g.dll",
+            "sl.interposer.dll",
+            "sl.pcl.dll",
+            "sl.reflex.dll"
+          )
+
+          # bin/xess (Intel XeSS SDK)
+          Get-GitHubReleaseZip "intel/xess" "xess_sdk" "XeSS.*\.zip$"
+          Copy-SdkFiles "xess_sdk" "dist/bin/xess" @(
+            "libxell.dll",
+            "libxess.dll",
+            "libxess_fg.dll"
+          )
 
           # Microsoft redistributables.
           function Get-Nuget($id, $ver) {
@@ -270,7 +373,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           Set-Location $env:BUILD_ROOT
-          gh release create $env:TAG (Get-ChildItem out).FullName `
-            --title "Aero $env:TAG" `
-            --notes-file RELEASE_NOTES.md `
-            --target $env:SOURCE_COMMIT
+          $assets = (Get-ChildItem out).FullName
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $assets --clobber
+          } else {
+            gh release create $env:TAG $assets `
+              --title "Aero $env:TAG" `
+              --notes-file RELEASE_NOTES.md `
+              --target $env:SOURCE_COMMIT
+          }
