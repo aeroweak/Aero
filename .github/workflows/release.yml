@@ -1,819 +1,160 @@
-name: release
+name: Aero CI & Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [ main, master ]
+  pull_request:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag"
-        default: "v0.1.0"
-        required: true
 
 permissions:
-  contents: write
+  contents: read
 
-env:
-  T: x86_64-pc-windows-msvc
-  TAG: ${{ inputs.tag || github.ref_name }}
+concurrency:
+  group: aero-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  meta:
+  verify:
+    name: Verify Source, Locales & SDK
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      source_commit: ${{ steps.info.outputs.source_commit }}
+      root: ${{ steps.detect.outputs.root }}
     steps:
-      - name: Configure Git SHA-256
-        run: |
-          git config --global init.defaultObjectFormat sha256
-
-      - name: Checkout main
+      - name: Shallow checkout
         uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 1
 
-      - name: Record source commit
-        id: info
+      - name: Detect Aero root layout
+        id: detect
+        shell: bash
         run: |
-          echo "source_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [ -d "core" ] && [ -f "verify_aero.py" ]; then
+            echo "root=." >> "$GITHUB_OUTPUT"
+          elif [ -d "Aero/core" ] && [ -f "Aero/verify_aero.py" ]; then
+            echo "root=Aero" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Could not locate core/ and verify_aero.py"
+            exit 1
+          fi
 
-  runtime-v3:
-    runs-on: windows-2022
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: Configure Git SHA-256
+      - name: Run Aero verification suite
+        shell: bash
         run: |
-          git config --global init.defaultObjectFormat sha256
+          set -euo pipefail
+          cd "${{ steps.detect.outputs.root }}"
+          python3 verify_aero.py
 
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-          submodules: recursive
-
-      - name: Cache Cargo registry and git
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/*.zip') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Extract source zip and apply patches
+      - name: Generate locale coverage summary & missing keys
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path "Cargo.toml") {
-            $root = (Get-Location).Path
-          } else {
-            $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
-              Select-Object -First 1
-            if (-not $zip) {
-              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
-              throw "Kaynak zip bulunamadi."
-            }
-            Write-Host "Extracting zip: $($zip.FullName)"
-            if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
-            Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
+          set -euo pipefail
+          ROOT="${{ steps.detect.outputs.root }}"
+          python3 - "$ROOT" << 'PY'
+          from pathlib import Path
+          import os, sys
 
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.FullName.Length } |
-              Select-Object -First 1
+          root = Path(sys.argv[1])
+          loc_dir = root / "core" / "data" / "locales"
+          out_dir = Path("out/locales")
+          out_dir.mkdir(parents=True, exist_ok=True)
 
-            if (-not $found) {
-              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-              if ($nested) {
-                Write-Host "Extracting nested zip: $($nested.FullName)"
-                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
-                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-                  Sort-Object { $_.FullName.Length } |
-                  Select-Object -First 1
-              }
-            }
+          def load(path: Path):
+              d = {}
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  s = line.strip()
+                  if not s or s.startswith(("#", ";", "[")) or "=" not in line:
+                      continue
+                  k, v = line.split("=", 1)
+                  d[k.strip()] = v
+              return d
 
-            if (-not $found) {
-              Write-Host "=== _src contents ==="
-              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
-              throw "Cargo.toml bulunamadi."
-            }
-            $root = $found.DirectoryName
-          }
+          en = load(loc_dir / "en-US.ini")
+          total = len(en)
+          rows = [
+              "## Aero 1.0.0 Locale Coverage",
+              "",
+              "| Language | Translated | Missing | Coverage |",
+              "|---|---:|---:|---:|",
+          ]
+          for p in sorted(loc_dir.glob("*.ini")):
+              if p.name == "en-US.ini":
+                  continue
+              cur = load(p)
+              missing = [k for k in en if k not in cur]
+              done = total - len(missing)
+              pct = (done / total * 100.0) if total else 0.0
+              rows.append(f"| `{p.stem}` | {done} | {len(missing)} | {pct:.1f}% |")
+              if missing:
+                  (out_dir / f"missing_{p.stem}.ini").write_text(
+                      f"# Missing keys for {p.stem} ({len(missing)}/{total})\n"
+                      + "\n".join(f"{k}={en[k]}" for k in missing) + "\n",
+                      encoding="utf-8",
+                  )
+          text = "\n".join(rows) + "\n"
+          (out_dir / "summary.md").write_text(text, encoding="utf-8")
+          gh = os.environ.get("GITHUB_STEP_SUMMARY")
+          if gh:
+              with open(gh, "a", encoding="utf-8") as f:
+                  f.write(text)
+          print(text)
+          PY
 
-          Write-Host "Detected BUILD_ROOT: $root"
-
-          $hleBuild = Join-Path $root "crates\larp-hle\build.rs"
-          if (Test-Path $hleBuild) {
-            $text = Get-Content -Path $hleBuild -Raw
-            $old = "let root = root.canonicalize().unwrap_or(root);"
-            $new = "let root = root.canonicalize().unwrap_or(root);`n    let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r`"\\?\`").to_owned());"
-            if ($text.Contains($old)) {
-              $text = $text.Replace($old, $new)
-              Set-Content -Path $hleBuild -Value $text -NoNewline -Encoding utf8
-              Write-Host "Patched \\?\ prefix in crates\larp-hle\build.rs"
-            }
-          }
-
-          Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
-
-      - name: Build Runtime (x86-64-v3)
-        env:
-          RUSTFLAGS: -C target-cpu=x86-64-v3
-        run: |
-          Set-Location $env:BUILD_ROOT
-          cargo build --profile dist --locked --target $env:T -p larp
-          if ($LASTEXITCODE -ne 0) { throw "Runtime x86-64-v3 build failed." }
-
-          $out = Join-Path $env:GITHUB_WORKSPACE "_artifacts"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "target/$env:T/dist/larp.exe" $out -Force
-          Copy-Item "target/$env:T/dist/larp_runtime.dll" $out -Force
-
-      - name: Upload artifact
+      - name: Upload locale audit & missing keys
         uses: actions/upload-artifact@v4
         with:
-          name: runtime-v3
-          path: _artifacts/*
+          name: aero-locale-audit
+          path: out/locales/
+          retention-days: 14
 
-  runtime-znver5:
-    runs-on: windows-2022
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
+  build-windows:
+    name: Build Aero.asi (Windows MSVC)
+    runs-on: windows-latest
+    needs: verify
+    timeout-minutes: 15
     steps:
-      - name: Configure Git SHA-256
-        run: |
-          git config --global init.defaultObjectFormat sha256
-
-      - name: Checkout main
+      - name: Shallow checkout
         uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 1
-          submodules: recursive
 
-      - name: Cache Cargo registry and git
-        uses: actions/cache@v4
+      - name: Setup MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/*.zip') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          arch: x64
 
-      - name: Extract source zip and apply patches
+      - name: Build Aero.asi
+        shell: cmd
         run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path "Cargo.toml") {
-            $root = (Get-Location).Path
-          } else {
-            $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
-              Select-Object -First 1
-            if (-not $zip) {
-              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
-              throw "Kaynak zip bulunamadi."
-            }
-            Write-Host "Extracting zip: $($zip.FullName)"
-            if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
-            Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
+          cd "${{ needs.verify.outputs.root }}\core"
+          call build.bat
 
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.FullName.Length } |
-              Select-Object -First 1
-
-            if (-not $found) {
-              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-              if ($nested) {
-                Write-Host "Extracting nested zip: $($nested.FullName)"
-                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
-                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-                  Sort-Object { $_.FullName.Length } |
-                  Select-Object -First 1
-              }
-            }
-
-            if (-not $found) {
-              Write-Host "=== _src contents ==="
-              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
-              throw "Cargo.toml bulunamadi."
-            }
-            $root = $found.DirectoryName
-          }
-
-          Write-Host "Detected BUILD_ROOT: $root"
-
-          $hleBuild = Join-Path $root "crates\larp-hle\build.rs"
-          if (Test-Path $hleBuild) {
-            $text = Get-Content -Path $hleBuild -Raw
-            $old = "let root = root.canonicalize().unwrap_or(root);"
-            $new = "let root = root.canonicalize().unwrap_or(root);`n    let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r`"\\?\`").to_owned());"
-            if ($text.Contains($old)) {
-              $text = $text.Replace($old, $new)
-              Set-Content -Path $hleBuild -Value $text -NoNewline -Encoding utf8
-              Write-Host "Patched \\?\ prefix in crates\larp-hle\build.rs"
-            }
-          }
-
-          Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
-
-      - name: Build Runtime (znver5)
-        env:
-          RUSTFLAGS: -C target-cpu=znver5
+      - name: Assemble Aero release package
+        shell: pwsh
         run: |
-          Set-Location $env:BUILD_ROOT
-          cargo build --profile release-znver5 --locked --target $env:T -p larp
-          if ($LASTEXITCODE -ne 0) { throw "Runtime znver5 build failed." }
+          $ErrorActionPreference = "Stop"
+          $root = "${{ needs.verify.outputs.root }}"
+          $core = Join-Path $root "core"
+          New-Item -ItemType Directory -Force -Path "dist/Aero/Aero" | Out-Null
+          Copy-Item (Join-Path $core "build/Aero.asi") "dist/Aero/" -Force
+          Copy-Item (Join-Path $core "data/*") "dist/Aero/Aero/" -Recurse -Force
+          Copy-Item (Join-Path $core "release/install.bat") "dist/Aero/" -Force
+          Copy-Item (Join-Path $core "release/update.bat") "dist/Aero/" -Force
+          Copy-Item (Join-Path $core "release/INSTALL.txt") "dist/Aero/" -Force
+          Copy-Item (Join-Path $core "release/INSTALL-larp.txt") "dist/Aero/" -Force
+          Copy-Item (Join-Path $core "LICENSE") "dist/Aero/" -Force
+          if (Test-Path (Join-Path $root "UNIVERSAL-PORT-GUIDE.md")) {
+            Copy-Item (Join-Path $root "UNIVERSAL-PORT-GUIDE.md") "dist/Aero/" -Force
+          }
+          Compress-Archive -Path "dist/Aero/*" -DestinationPath "dist/Aero.zip" -Force
 
-          $out = Join-Path $env:GITHUB_WORKSPACE "_artifacts"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "target/$env:T/release-znver5/larp_runtime.dll" (Join-Path $out "larp_runtime_znver5.dll") -Force
-
-      - name: Upload artifact
+      - name: Upload built Aero.asi & ready-to-install Aero.zip
         uses: actions/upload-artifact@v4
         with:
-          name: runtime-znver5
-          path: _artifacts/*
-
-  shader-baker:
-    runs-on: windows-2022
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: Configure Git SHA-256
-        run: |
-          git config --global init.defaultObjectFormat sha256
-
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-          submodules: recursive
-
-      - name: Cache Cargo registry and git
-        uses: actions/cache@v4
-        with:
+          name: Aero-Windows
           path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/*.zip') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Extract source zip
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path "Cargo.toml") {
-            $root = (Get-Location).Path
-          } else {
-            $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
-              Select-Object -First 1
-            if (-not $zip) {
-              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
-              throw "Kaynak zip bulunamadi."
-            }
-            Write-Host "Extracting zip: $($zip.FullName)"
-            if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
-            Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.FullName.Length } |
-              Select-Object -First 1
-
-            if (-not $found) {
-              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-              if ($nested) {
-                Write-Host "Extracting nested zip: $($nested.FullName)"
-                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
-                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-                  Sort-Object { $_.FullName.Length } |
-                  Select-Object -First 1
-              }
-            }
-
-            if (-not $found) {
-              Write-Host "=== _src contents ==="
-              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
-              throw "Cargo.toml bulunamadi."
-            }
-            $root = $found.DirectoryName
-          }
-
-          Write-Host "Detected BUILD_ROOT: $root"
-          Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
-
-      - name: Build Shader baker
-        run: |
-          Set-Location $env:BUILD_ROOT
-          cargo build --release --locked --target $env:T -p larp-shader-baker
-          if ($LASTEXITCODE -ne 0) { throw "Shader baker build failed." }
-
-          $out = Join-Path $env:GITHUB_WORKSPACE "_artifacts"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "target/$env:T/release/larp-shader-baker.exe" $out -Force
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: shader-baker
-          path: _artifacts/*
-
-  launcher:
-    runs-on: windows-2022
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: Configure Git SHA-256
-        run: |
-          git config --global init.defaultObjectFormat sha256
-
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-          submodules: recursive
-
-      - name: Cache Cargo registry and git
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/*.zip') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Extract source zip and apply patches
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path "Cargo.toml") {
-            $root = (Get-Location).Path
-          } else {
-            $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
-              Select-Object -First 1
-            if (-not $zip) {
-              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
-              throw "Kaynak zip bulunamadi."
-            }
-            Write-Host "Extracting zip: $($zip.FullName)"
-            if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
-            Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.FullName.Length } |
-              Select-Object -First 1
-
-            if (-not $found) {
-              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-              if ($nested) {
-                Write-Host "Extracting nested zip: $($nested.FullName)"
-                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
-                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-                  Sort-Object { $_.FullName.Length } |
-                  Select-Object -First 1
-              }
-            }
-
-            if (-not $found) {
-              Write-Host "=== _src contents ==="
-              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
-              throw "Cargo.toml bulunamadi."
-            }
-            $root = $found.DirectoryName
-          }
-
-          Write-Host "Detected BUILD_ROOT: $root"
-
-          $smokeRs = Join-Path $root "launcher\apps\larp-launcher\src\gui\smoke.rs"
-          if (Test-Path $smokeRs) {
-            $text = Get-Content -Path $smokeRs -Raw
-            $old = "bytes.len(),"
-            $new = "0usize,"
-            if ($text.Contains($old)) {
-              $text = $text.Replace($old, $new)
-              Set-Content -Path $smokeRs -Value $text -NoNewline -Encoding utf8
-              Write-Host "Patched dangling bytes.len() in launcher smoke.rs"
-            }
-          }
-
-          Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
-
-      - name: Build Launcher
-        run: |
-          Set-Location (Join-Path $env:BUILD_ROOT "launcher")
-          cargo build --release --locked --target $env:T -p larp-launcher
-          if ($LASTEXITCODE -ne 0) { throw "Launcher build failed." }
-
-          $out = Join-Path $env:GITHUB_WORKSPACE "_artifacts"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "target/$env:T/release/larp-launcher.exe" $out -Force
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: launcher
-          path: _artifacts/*
-
-  tools:
-    runs-on: windows-2022
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - name: Configure Git SHA-256
-        run: |
-          git config --global init.defaultObjectFormat sha256
-
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-          submodules: recursive
-
-      - name: Cache Cargo registry and git
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/*.zip') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Extract source zip and apply patches
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path "Cargo.toml") {
-            $root = (Get-Location).Path
-          } else {
-            $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
-              Select-Object -First 1
-            if (-not $zip) {
-              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
-              throw "Kaynak zip bulunamadi."
-            }
-            Write-Host "Extracting zip: $($zip.FullName)"
-            if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
-            Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.FullName.Length } |
-              Select-Object -First 1
-
-            if (-not $found) {
-              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-              if ($nested) {
-                Write-Host "Extracting nested zip: $($nested.FullName)"
-                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
-                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-                  Sort-Object { $_.FullName.Length } |
-                  Select-Object -First 1
-              }
-            }
-
-            if (-not $found) {
-              Write-Host "=== _src contents ==="
-              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
-              throw "Cargo.toml bulunamadi."
-            }
-            $root = $found.DirectoryName
-          }
-
-          Write-Host "Detected BUILD_ROOT: $root"
-
-          # Allow CI-rebuilt larp_hal.dll in larp-convert --readonly-text check
-          $convertRs = Join-Path $root "tools\larp-convert\src\main.rs"
-          if (Test-Path $convertRs) {
-            $text = Get-Content -Path $convertRs -Raw
-            $old = 'ensure!(hal.sha == readonly_hashes(&CURRENT, args.rehost_http, args.rehost_bink, tls_mode == TlsMode::KeepIndex0).1, "--readonly-text requires the matching Cut 10c HAL");'
-            $new = '// Patched: allow rebuilt larp_hal.dll from CI'
-            if ($text.Contains($old)) {
-              $text = $text.Replace($old, $new)
-              Set-Content -Path $convertRs -Value $text -NoNewline -Encoding utf8
-              Write-Host "Patched Cut 10c HAL SHA-256 check in tools\larp-convert\src\main.rs"
-            } else {
-              Write-Warning "Cut 10c HAL check line not found in tools\larp-convert\src\main.rs"
-            }
-          }
-
-          Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
-
-      - name: Clone libdeflate
-        run: |
-          Set-Location $env:BUILD_ROOT
-          if (!(Test-Path tools/larp-baker/vendor/libdeflate/lib)) {
-            git clone --depth 1 https://github.com/NVIDIA/libdeflate tools/larp-baker/vendor/libdeflate
-            if ($LASTEXITCODE -ne 0) { throw "Failed to clone libdeflate." }
-          }
-
-      - name: Build Tools
-        run: |
-          Set-Location $env:BUILD_ROOT
-          foreach ($t in "larp-convert", "larp-baker", "scarlett-gut") {
-            cargo build --release --target $env:T --manifest-path tools/$t/Cargo.toml
-            if ($LASTEXITCODE -ne 0) { throw "Tool build failed: $t" }
-          }
-
-          cargo build --release --features full-sga157 --target $env:T --manifest-path tools/larp-hal/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { throw "LARP HAL build failed." }
-
-          $out = Join-Path $env:GITHUB_WORKSPACE "_artifacts"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          foreach ($t in "larp-convert", "larp-baker", "scarlett-gut") {
-            Copy-Item "tools/$t/target/$env:T/release/$t.exe" $out -Force
-          }
-          Copy-Item "tools/larp-hal/target/$env:T/release/larp_hal.dll" $out -Force
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: tools
-          path: _artifacts/*
-
-  package:
-    needs: [meta, runtime-v3, runtime-znver5, shader-baker, launcher, tools]
-    runs-on: windows-2022
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      SOURCE_COMMIT: ${{ needs.meta.outputs.source_commit }}
-    steps:
-      - name: Configure Git SHA-256
-        run: |
-          git config --global init.defaultObjectFormat sha256
-
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
-
-      - name: Extract source zip
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path "Cargo.toml") {
-            $root = (Get-Location).Path
-          } else {
-            $zip = Get-ChildItem -Path . -Recurse -Depth 2 -Filter "*.zip" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.Name -ne "Aero-v0.1.0-Beta.zip" } |
-              Select-Object -First 1
-            if (-not $zip) {
-              Get-ChildItem -Force | ForEach-Object { Write-Host $_.Name }
-              throw "Kaynak zip bulunamadi."
-            }
-            Write-Host "Extracting zip: $($zip.FullName)"
-            if (Test-Path "_src") { Remove-Item "_src" -Recurse -Force }
-            Expand-Archive -Path $zip.FullName -DestinationPath "_src" -Force
-
-            $found = Get-ChildItem -Path "_src" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-              Sort-Object { $_.FullName.Length } |
-              Select-Object -First 1
-
-            if (-not $found) {
-              $nested = Get-ChildItem -Path "_src" -Recurse -Depth 3 -Filter "*.zip" -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-              if ($nested) {
-                Write-Host "Extracting nested zip: $($nested.FullName)"
-                Expand-Archive -Path $nested.FullName -DestinationPath "_src_inner" -Force
-                $found = Get-ChildItem -Path "_src_inner" -Recurse -Depth 5 -Filter "Cargo.toml" -ErrorAction SilentlyContinue |
-                  Sort-Object { $_.FullName.Length } |
-                  Select-Object -First 1
-              }
-            }
-
-            if (-not $found) {
-              Write-Host "=== _src contents ==="
-              Get-ChildItem -Path "_src" -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.FullName }
-              throw "Cargo.toml bulunamadi."
-            }
-            $root = $found.DirectoryName
-          }
-
-          Write-Host "Detected BUILD_ROOT: $root"
-          Add-Content -Path $env:GITHUB_ENV -Value "BUILD_ROOT=$root" -Encoding utf8
-
-      - name: Download built artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: _artifacts
-          merge-multiple: true
-
-      - name: Package
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $art = Join-Path $env:GITHUB_WORKSPACE "_artifacts"
-          Set-Location $env:BUILD_ROOT
-
-          $ghHeaders = @{ "User-Agent" = "Aero-Release" }
-
-          New-Item -ItemType Directory -Force dist/tools, dist/D3D12, dist/bin/fsr, dist/bin/streamline, dist/bin/xess, out | Out-Null
-
-          function Get-GitHubReleaseZip($repo, $outDir, $assetPattern) {
-            $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -Headers $ghHeaders
-            $asset = $null
-            if ($assetPattern) {
-              $asset = $rel.assets | Where-Object { $_.name -match $assetPattern } | Select-Object -First 1
-            }
-            if (-not $asset) {
-              $asset = $rel.assets | Where-Object { $_.name -match "\.zip$" } | Select-Object -First 1
-            }
-            $zipUrl = if ($asset) { $asset.browser_download_url } else { $rel.zipball_url }
-            $zipPath = "$outDir.zip"
-            Write-Host "Downloading $repo from $zipUrl"
-            Invoke-WebRequest $zipUrl -OutFile $zipPath -Headers $ghHeaders
-            if (Test-Path $outDir) {
-              Remove-Item $outDir -Recurse -Force
-            }
-            Expand-Archive -Path $zipPath -DestinationPath $outDir -Force
-          }
-
-          function Copy-SdkFiles($searchDir, $destDir, $fileNames) {
-            $copied = 0
-            foreach ($name in $fileNames) {
-              $match = Get-ChildItem -Path $searchDir -Recurse -File -Filter $name -ErrorAction SilentlyContinue |
-                Where-Object {
-                  $_.FullName -notmatch "\\(development|_dev|debug|x86|win32)\\" -and
-                  $_.FullName -match "(production|x64|bin)"
-                } |
-                Select-Object -First 1
-
-              if (-not $match) {
-                $match = Get-ChildItem -Path $searchDir -Recurse -File -Filter $name -ErrorAction SilentlyContinue |
-                  Where-Object { $_.FullName -notmatch "\\(development|_dev|debug|x86|win32)\\" } |
-                  Select-Object -First 1
-              }
-
-              if ($match) {
-                Copy-Item -Path $match.FullName -Destination (Join-Path $destDir $name) -Force
-                $copied++
-              } else {
-                Write-Warning "Bulunamadi: $name ($searchDir)"
-              }
-            }
-            Write-Host "Kopyalanan dosya sayisi ($destDir): $copied / $($fileNames.Count)"
-          }
-
-          # Launcher and settings
-          Copy-Item (Join-Path $art "larp-launcher.exe") dist/ -Force
-          Copy-Item AdvancedSettings.ini dist/ -Force
-
-          # Runtime (exe + dlls)
-          Copy-Item (Join-Path $art "larp.exe") dist/tools/ -Force
-          Copy-Item (Join-Path $art "larp_runtime.dll") dist/tools/ -Force
-          Copy-Item (Join-Path $art "larp_runtime_znver5.dll") dist/tools/ -Force
-
-          # Shader baker
-          Copy-Item (Join-Path $art "larp-shader-baker.exe") dist/tools/ -Force
-
-          # Tools
-          foreach ($t in "larp-convert.exe", "larp-baker.exe", "scarlett-gut.exe", "larp_hal.dll") {
-            Copy-Item (Join-Path $art $t) dist/tools/ -Force
-          }
-
-          # Detour manifests
-          Copy-Item tools/scarlett-gut/manifests/*.json dist/tools/
-          Copy-Item crates/larp-recomp/manifests/*.json dist/tools/
-
-          # License, credits, docs
-          Copy-Item LICENSE, CREDITS.md, packaging/frontier-launcher/THIRD-PARTY.txt dist/
-          Copy-Item launcher/distribution/README.txt dist/README.txt
-          Copy-Item RELEASE_NOTES.md dist/RELEASE_NOTES.txt
-
-          # VC++ runtime DLLs
-          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
-            $sysDll = Join-Path $env:SystemRoot "System32\$dll"
-            if (Test-Path $sysDll) {
-              Copy-Item $sysDll dist/
-            }
-          }
-
-          # SDL3.dll from official GitHub release
-          Get-GitHubReleaseZip "libsdl-org/SDL" "sdl3" "^SDL3-.*-win32-x64\.zip$"
-          Copy-SdkFiles "sdl3" "dist" @("SDL3.dll")
-
-          # bin/fsr (AMD FidelityFX SDK)
-          Get-GitHubReleaseZip "GPUOpen-LibrariesAndSDKs/FidelityFX-SDK" "fsr_sdk" "FidelityFX.*SDK.*\.zip$"
-          Copy-SdkFiles "fsr_sdk" "dist/bin/fsr" @(
-            "amd_fidelityfx_framegeneration_dx12.dll",
-            "amd_fidelityfx_loader_dx12.dll",
-            "amd_fidelityfx_upscaler_dx12.dll"
-          )
-
-          # bin/streamline (NVIDIA Streamline SDK)
-          Get-GitHubReleaseZip "NVIDIAGameWorks/Streamline" "streamline_sdk" "streamline.*\.zip$"
-          Copy-SdkFiles "streamline_sdk" "dist/bin/streamline" @(
-            "license.txt",
-            "nis.license.txt",
-            "nvngx_dlss.dll",
-            "nvngx_dlss.license.txt",
-            "nvngx_dlssd.dll",
-            "nvngx_dlssg.dll",
-            "reflex.license.txt",
-            "sl.common.dll",
-            "sl.dlss.dll",
-            "sl.dlss_d.dll",
-            "sl.dlss_g.dll",
-            "sl.interposer.dll",
-            "sl.pcl.dll",
-            "sl.reflex.dll"
-          )
-
-          # bin/xess (Intel XeSS SDK)
-          Get-GitHubReleaseZip "intel/xess" "xess_sdk" "XeSS.*\.zip$"
-          Copy-SdkFiles "xess_sdk" "dist/bin/xess" @(
-            "libxell.dll",
-            "libxess.dll",
-            "libxess_fg.dll"
-          )
-
-          # Microsoft redistributables.
-          function Get-Nuget($id, $ver) {
-            Invoke-WebRequest "https://www.nuget.org/api/v2/package/$id/$ver" -OutFile "$id.zip"
-            Expand-Archive "$id.zip" $id -Force
-          }
-
-          Get-Nuget Microsoft.Direct3D.D3D12 1.620.2
-          Get-Nuget Microsoft.Direct3D.DirectStorage 1.3.0
-
-          Copy-Item Microsoft.Direct3D.D3D12/build/native/bin/x64/D3D12Core.dll dist/D3D12/
-          Copy-Item Microsoft.Direct3D.DirectStorage/native/bin/x64/dstorage*.dll dist/
-
-          # Optional redistributables.
-          if (Test-Path packaging/redist) {
-            Copy-Item packaging/redist/* dist/ -Recurse -Force
-          }
-
-          # Generate release manifest.
-          $files = [ordered]@{}
-          $root = (Resolve-Path dist).Path
-
-          Get-ChildItem dist -Recurse -File |
-            Sort-Object FullName |
-            ForEach-Object {
-              $rel = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
-              $files[$rel] = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            }
-
-          @{
-            version = $env:TAG
-            source_commit = $env:SOURCE_COMMIT
-            files = $files
-          } | ConvertTo-Json -Depth 4 |
-            Set-Content dist/release-manifest.json -Encoding utf8NoBOM
-
-          # Create ZIP.
-          $zip = "Aero-$($env:TAG)-Win64.zip"
-          Compress-Archive dist/* "out/$zip"
-
-          # Generate archive checksum.
-          $hash = (Get-FileHash "out/$zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $zip" | Set-Content out/SHA256SUMS.txt -Encoding ascii
-
-          Write-Host "Package completed: $zip"
-
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          Set-Location $env:BUILD_ROOT
-          $assets = (Get-ChildItem out).FullName
-          gh release view $env:TAG 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $assets --clobber
-          } else {
-            gh release create $env:TAG $assets `
-              --title "Aero $env:TAG" `
-              --notes-file RELEASE_NOTES.md `
-              --target $env:SOURCE_COMMIT
-          }
+            dist/Aero/Aero.asi
+            dist/Aero.zip
+          retention-days: 30
