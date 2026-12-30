@@ -1,4 +1,4 @@
-name: Aero CI & Release (Zip-Ready)
+name: Aero CI & Release
 
 on:
   push:
@@ -10,29 +10,27 @@ permissions:
   contents: read
 
 concurrency:
-  group: aero-zip-ci-${{ github.workflow }}-${{ github.ref }}
+  group: aero-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: Extract Zip, Verify & Locale Audit
+    name: Extract Aero.zip, Verify & Locale Audit
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs:
-      root: ${{ steps.locate.outputs.root }}
     steps:
-      - name: Shallow checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref_name }}
           fetch-depth: 1
 
-      - name: Extract Aero.zip (or use extracted folder)
+      - name: Extract Aero.zip (or locate extracted folder)
         id: locate
         shell: bash
         run: |
           set -euo pipefail
           if [ -f "Aero.zip" ]; then
-            echo "Found Aero.zip — extracting..."
             rm -rf extracted
             mkdir -p extracted
             unzip -q -o Aero.zip -d extracted
@@ -41,7 +39,7 @@ jobs:
             elif [ -d "extracted/core" ]; then
               echo "root=extracted" >> "$GITHUB_OUTPUT"
             else
-              echo "::error::Aero.zip extracted, but core/ was not found inside."
+              echo "::error::Aero.zip extracted, but core/ was not found."
               ls -la extracted
               exit 1
             fi
@@ -50,7 +48,7 @@ jobs:
           elif [ -d "core" ] && [ -f "verify_aero.py" ]; then
             echo "root=." >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Neither Aero.zip nor an extracted core/ folder was found in repo root."
+            echo "::error::Neither Aero.zip nor extracted core/ folder found."
             ls -la
             exit 1
           fi
@@ -125,14 +123,15 @@ jobs:
           retention-days: 14
 
   build-windows:
-    name: Extract Zip & Build Aero.asi (Windows MSVC)
+    name: Build Aero.asi & Package Aero-Windows.zip
     runs-on: windows-latest
     needs: verify
     timeout-minutes: 15
     steps:
-      - name: Shallow checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref_name }}
           fetch-depth: 1
 
       - name: Extract Aero.zip (if present)
@@ -141,7 +140,6 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           if (Test-Path "Aero.zip") {
-            Write-Host "Extracting Aero.zip..."
             if (Test-Path "extracted") { Remove-Item -Recurse -Force "extracted" }
             Expand-Archive -Path "Aero.zip" -DestinationPath "extracted" -Force
             if (Test-Path "extracted/Aero/core") {
@@ -189,7 +187,7 @@ jobs:
           }
           Compress-Archive -Path "dist/Aero/*" -DestinationPath "dist/Aero-Windows.zip" -Force
 
-      - name: Upload built Aero.asi & ready-to-install Aero-Windows.zip
+      - name: Upload Aero.asi & Aero-Windows.zip
         uses: actions/upload-artifact@v4
         with:
           name: Aero-Windows
