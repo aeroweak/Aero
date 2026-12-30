@@ -19,21 +19,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-          fetch-depth: 1
+      - name: Clone repository (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf repo
+          git clone --depth=1 --branch "${{ github.ref_name }}" "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" repo
 
       - name: Extract Aero.zip (or locate extracted folder)
         id: locate
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f "Aero.zip" ]; then
+          if [ -f "repo/Aero.zip" ]; then
             rm -rf extracted
             mkdir -p extracted
-            unzip -q -o Aero.zip -d extracted
+            unzip -q -o repo/Aero.zip -d extracted
             if [ -d "extracted/Aero/core" ]; then
               echo "root=extracted/Aero" >> "$GITHUB_OUTPUT"
             elif [ -d "extracted/core" ]; then
@@ -43,13 +46,13 @@ jobs:
               ls -la extracted
               exit 1
             fi
-          elif [ -d "Aero/core" ] && [ -f "Aero/verify_aero.py" ]; then
-            echo "root=Aero" >> "$GITHUB_OUTPUT"
-          elif [ -d "core" ] && [ -f "verify_aero.py" ]; then
-            echo "root=." >> "$GITHUB_OUTPUT"
+          elif [ -d "repo/Aero/core" ] && [ -f "repo/Aero/verify_aero.py" ]; then
+            echo "root=repo/Aero" >> "$GITHUB_OUTPUT"
+          elif [ -d "repo/core" ] && [ -f "repo/verify_aero.py" ]; then
+            echo "root=repo" >> "$GITHUB_OUTPUT"
           else
             echo "::error::Neither Aero.zip nor extracted core/ folder found."
-            ls -la
+            ls -la repo
             exit 1
           fi
 
@@ -128,20 +131,23 @@ jobs:
     needs: verify
     timeout-minutes: 15
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
-          fetch-depth: 1
+      - name: Clone repository (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf repo
+          git clone --depth=1 --branch "${{ github.ref_name }}" "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" repo
 
       - name: Extract Aero.zip (if present)
         id: winlocate
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if (Test-Path "Aero.zip") {
+          if (Test-Path "repo/Aero.zip") {
             if (Test-Path "extracted") { Remove-Item -Recurse -Force "extracted" }
-            Expand-Archive -Path "Aero.zip" -DestinationPath "extracted" -Force
+            Expand-Archive -Path "repo/Aero.zip" -DestinationPath "extracted" -Force
             if (Test-Path "extracted/Aero/core") {
               "root=extracted/Aero" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             } elseif (Test-Path "extracted/core") {
@@ -149,10 +155,10 @@ jobs:
             } else {
               throw "Aero.zip extracted, but core/ was not found."
             }
-          } elseif (Test-Path "Aero/core") {
-            "root=Aero" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } elseif (Test-Path "core") {
-            "root=." | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } elseif (Test-Path "repo/Aero/core") {
+            "root=repo/Aero" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } elseif (Test-Path "repo/core") {
+            "root=repo" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } else {
             throw "Neither Aero.zip nor extracted core/ folder found."
           }
